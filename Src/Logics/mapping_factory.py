@@ -263,6 +263,8 @@ class mapping_factory(abstract_mapping_factory):
             model.first_start = source.is_first_start
             if source.response_format:
                 model.response_format = source.response_format
+            if source.block_date:
+                model.block_date = source.block_date
             if source.company is not None:
                 model.company = self.to_model(source.company, context)
             return model

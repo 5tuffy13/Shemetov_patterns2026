@@ -5,7 +5,7 @@
 
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Type
+from typing import Any, Dict, List, Optional, Tuple, Type
 
 # Динамическое определение корня репозитория (переносимо для локального запуска, Docker и CI/CD)
 repo_root = Path(__file__).resolve().parent.parent.parent
@@ -13,11 +13,17 @@ if str(repo_root) not in sys.path:
     sys.path.insert(0, str(repo_root))
 
 from Src.Core.abstract_manager import abstract_manager
+from Src.Core.abstract_storage_rule import abstract_storage_rule
 from Src.Core.event_type_enum import event_type_enum
+from Src.Core.lock_exception import lock_exception
 from Src.Core.log_level_enum import log_level_enum
+from Src.Logics.balance_service import balance_service
+from Src.Logics.balance_relation_rule import balance_relation_rule
 from Src.Logics.observer import observer
+from Src.Logics.transaction_lock_rule import transaction_lock_rule
 from Src.Core.abstract_reference import abstract_reference
 from Src.Core.validator import validator, argument_exception, operation_exception
+from Src.Models.balance_model import balance_model
 from Src.Models.storage_model import storage_model
 from Src.Models.range_model import range_model
 from Src.Models.nomenclature_group_model import nomenclature_group_model
@@ -71,6 +77,12 @@ class storage_manager(abstract_manager):
         self._name_index: Dict[str, Dict[str, str]] = {
             key: {} for key in self.keys()
         }
+
+        # Кэш рассчитанных остатков номенклатуры
+        self.__balances: List[balance_model] = []
+
+        # Таблица диспетчеризации правил допустимости операций по категориям
+        self.__rules: Dict[str, Tuple[abstract_storage_rule, ...]] = self._build_rules()
 
         self._initialized = True
 
@@ -611,6 +623,96 @@ class storage_manager(abstract_manager):
             },
         )
 
+    # -------------------------------------------------------------------------
+    # Правила допустимости операций и кэш остатков
+    # -------------------------------------------------------------------------
+
+    def _build_rules(self) -> Dict[str, Tuple[abstract_storage_rule, ...]]:
+        """
+        Построить таблицу правил допустимости операций по категориям хранилища
+        """
+        lock = transaction_lock_rule(settings_manager())
+        relation = balance_relation_rule()
+        return {
+            self.transaction_key(): (lock,),
+            self.nomenclature_key(): (relation,),
+            self.storage_key(): (relation,),
+            self.range_key(): (relation,),
+        }
+
+    def _rules_for(self, category_key: str) -> Tuple[abstract_storage_rule, ...]:
+        """
+        Получить правила, закреплённые за категорией хранилища
+        """
+        return self.__rules.get(category_key, ())
+
+    def _check_add_rules(self, category_key: str, entity: abstract_reference) -> None:
+        """
+        Проверить допустимость добавления сущности в категорию
+        """
+        for rule in self._rules_for(category_key):
+            rule.check_add(self, entity)
+
+    def _check_update_rules(
+        self,
+        category_key: str,
+        current: abstract_reference,
+        updated: Optional[abstract_reference],
+    ) -> None:
+        """
+        Проверить допустимость изменения сущности категории
+        """
+        for rule in self._rules_for(category_key):
+            rule.check_update(self, current, updated)
+
+    def _check_delete_rules(self, category_key: str, entity: abstract_reference) -> None:
+        """
+        Проверить допустимость удаления сущности категории
+        """
+        for rule in self._rules_for(category_key):
+            rule.check_delete(self, entity)
+
+    @property
+    def balances(self) -> List[balance_model]:
+        """
+        Копия кэша рассчитанных остатков номенклатуры
+        """
+        return list(self.__balances)
+
+    def replace_balances(self, items: List[balance_model]) -> None:
+        """
+        Заменить кэш остатков результатом нового расчёта
+        """
+        validator.validate_type(items, list, field_name="items")
+        for item in items:
+            validator.validate_type(item, balance_model, field_name="balance")
+        self.__balances = list(items)
+
+    def clear_balances(self) -> None:
+        """
+        Очистить кэш рассчитанных остатков
+        """
+        self.__balances = []
+
+    def _refresh_balances(self) -> None:
+        """
+        Пересчитать остатки, если кэш уже сформирован
+        """
+        if not self.__balances:
+            return
+
+        try:
+            balance_service(self, settings_manager()).calculate()
+        except Exception as ex:
+            observer().notify(
+                event_type_enum.BALANCE_ERROR,
+                {
+                    "subsystem": "storage_manager",
+                    "level": log_level_enum.ERROR,
+                    "message": f"Не удалось пересчитать остатки: {ex}",
+                },
+            )
+
     def add_storage(self, item: storage_model) -> None:
         """
         Добавить склад в хранилище с проверкой уникальности
@@ -651,8 +753,10 @@ class storage_manager(abstract_manager):
         Добавить складскую транзакцию в хранилище
         """
         validator.validate(item, transaction_model, field_name="transaction")
+        self._check_add_rules(self.transaction_key(), item)
         self._register_item(self.transaction_key(), item, transaction_model)
         self._notify_entity_added(self.transaction_key(), item)
+        self._refresh_balances()
 
     @property
     def transactions(self) -> List[transaction_model]:
@@ -775,7 +879,31 @@ class storage_manager(abstract_manager):
         if not entity:
             return False, f"Элемент '{identifier}' не найден в категории '{resolved}'"
 
+        try:
+            self._check_delete_rules(resolved, entity)
+        except lock_exception as ex:
+            return False, str(ex)
+
         return reference_service(self).can_delete(entity.id)
+
+    def can_update(self, category_key: str, identifier: str) -> tuple[bool, str]:
+        """
+        Проверка допустимости изменения сущности без её десериализации
+        """
+        resolved = self.resolve_category(category_key)
+        if not resolved:
+            return False, f"Категория '{category_key}' не найдена"
+
+        entity = self.get_by_id(resolved, identifier) or self.get_by_name(resolved, identifier)
+        if not entity:
+            return False, f"Элемент '{identifier}' не найден в категории '{resolved}'"
+
+        try:
+            self._check_update_rules(resolved, entity, None)
+        except lock_exception as ex:
+            return False, str(ex)
+
+        return True, ""
 
     def delete(self, category_key: str, identifier: str) -> bool:
         """
@@ -819,6 +947,7 @@ class storage_manager(abstract_manager):
                 "message": f"Удалена сущность из категории '{resolved}': id={entity.id}, name='{entity.name}'",
             },
         )
+        self._refresh_balances()
         return True
 
     def add(self, category_key: str, item: abstract_reference) -> None:
@@ -834,8 +963,10 @@ class storage_manager(abstract_manager):
             )
             raise operation_exception(msg)
         expected_type = self.get_model_type(resolved)
+        self._check_add_rules(resolved, item)
         self._register_item(resolved, item, expected_type)
         self._notify_entity_added(resolved, item)
+        self._refresh_balances()
 
     def update(self, category_key: str, identifier: str, new_item: abstract_reference) -> None:
         """
@@ -858,6 +989,8 @@ class storage_manager(abstract_manager):
                 {"subsystem": "storage_manager", "level": log_level_enum.ERROR, "message": msg},
             )
             raise operation_exception(msg)
+
+        self._check_update_rules(resolved, entity, new_item)
 
         if new_item.id != entity.id:
             allowed, reason = self.can_delete(resolved, identifier)
@@ -892,6 +1025,7 @@ class storage_manager(abstract_manager):
                 "message": f"Обновлена сущность в категории '{resolved}': id={new_item.id}, name='{new_item.name}'",
             },
         )
+        self._refresh_balances()
 
     # -------------------------------------------------------------------------
     # Логика загрузки, конвертации и первого старта
@@ -1013,6 +1147,7 @@ class storage_manager(abstract_manager):
         for key in self._data:
             self._data[key].clear()
             self._name_index[key].clear()
+        self.clear_balances()
         self.is_loaded = False
         self.__is_first_start = True
 

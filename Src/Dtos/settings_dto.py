@@ -1,4 +1,6 @@
+import datetime
 from typing import TYPE_CHECKING, Any, Dict, Optional
+
 from Src.Core.abstract_dto import abstract_dto
 from Src.Core.validator import validator
 from Src.Dtos.organization_dto import organization_dto
@@ -20,6 +22,7 @@ class settings_dto(abstract_dto):
         self.__account_name: str = ""
         self.__is_first_start: bool = True
         self.__response_format: str = "Markdown"
+        self.__block_date: str = ""
 
     @property
     def id(self) -> str:
@@ -88,6 +91,33 @@ class settings_dto(abstract_dto):
         validator.validate_type(value, str, field_name="response_format")
         self.__response_format = value.strip()
 
+    @property
+    def block_date(self) -> str:
+        """
+        Дата блокировки в формате ISO; пустая строка означает отсутствие блокировки
+        """
+        return self.__block_date
+
+    @block_date.setter
+    def block_date(self, value: Any) -> None:
+        """
+        Сеттер даты блокировки с приведением к строке ISO
+        """
+        if value is None:
+            self.__block_date = ""
+            return
+
+        if isinstance(value, datetime.datetime):
+            self.__block_date = value.date().isoformat()
+            return
+
+        if isinstance(value, datetime.date):
+            self.__block_date = value.isoformat()
+            return
+
+        validator.validate_type(value, str, field_name="block_date")
+        self.__block_date = value.strip()
+
     def from_domain_model(self, source: Any) -> "settings_dto":
         """
         Создать DTO из доменной модели настроек
@@ -108,6 +138,8 @@ class settings_dto(abstract_dto):
 
         if source.company is not None:
             dto.company = organization_dto().from_domain_model(source.company)
+
+        dto.block_date = source.block_date.isoformat() if source.block_date else ""
 
         return dto
 
@@ -138,5 +170,9 @@ class settings_dto(abstract_dto):
         fmt = data.get("response_format")
         if fmt is not None:
             self.response_format = str(fmt)
+
+        raw_block_date = data.get("block_date")
+        if raw_block_date is not None:
+            self.block_date = raw_block_date
 
         return self

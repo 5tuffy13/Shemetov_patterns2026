@@ -481,6 +481,64 @@ paths:
         '400':
           description: Неподдерживаемый формат или некорректные параметры запроса
 
+  /api/settings:
+    get:
+      summary: Получить текущие настройки приложения
+      operationId: main.get_settings
+      responses:
+        '200':
+          description: Настройки приложения
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+
+  /api/settings/block-date:
+    post:
+      summary: Установить дату блокировки и пересчитать остатки
+      operationId: main.set_block_date
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BlockDateRequest'
+      responses:
+        '200':
+          description: Настройки после смены даты блокировки
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+        '400':
+          description: Некорректное тело запроса или формат даты
+        '409':
+          description: Операция запрещена для закрытого периода
+
+  /api/balances:
+    get:
+      summary: Получить остатки номенклатуры на дату
+      operationId: main.get_balances
+      parameters:
+        - name: as_of
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+          description: Дата расчёта остатков; по умолчанию дата блокировки или текущая дата
+      responses:
+        '200':
+          description: Список остатков номенклатуры
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Balance'
+        '400':
+          description: Некорректная дата расчёта
+
 components:
   schemas:
     LogEntry:
@@ -529,3 +587,52 @@ components:
           type: string
           default: DESC
           enum: [ASC, DESC]
+    Settings:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        company:
+          type: object
+          nullable: true
+        boss_name:
+          type: string
+        account_name:
+          type: string
+        is_first_start:
+          type: boolean
+        response_format:
+          type: string
+        block_date:
+          type: string
+          format: date
+          nullable: true
+          description: "Дата блокировки YYYY-MM-DD; пустая строка — блокировка не установлена"
+    BlockDateRequest:
+      type: object
+      required: [block_date]
+      properties:
+        block_date:
+          type: string
+          format: date
+          nullable: true
+    Balance:
+      type: object
+      properties:
+        storage_id:
+          type: string
+        storage_name:
+          type: string
+        nomenclature_id:
+          type: string
+        nomenclature_name:
+          type: string
+        range_name:
+          type: string
+        quantity:
+          type: number
+        period:
+          type: string
+          format: date-time

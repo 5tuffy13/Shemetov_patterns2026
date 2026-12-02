@@ -8,15 +8,18 @@ if str(repo_root) not in sys.path:
     sys.path.insert(0, str(repo_root))
 
 from Src.Core.event_type_enum import event_type_enum
-from Src.Core.exception import operation_exception
+from Src.Core.exception import argument_exception, operation_exception
+from Src.Core.lock_exception import lock_exception
 from Src.Core.log_level_enum import log_level_enum
 from Src.Core.sort_direction_enum import sort_direction_enum
+from Src.Dtos.balance_dto import balance_dto
 from Src.Dtos.filter_dto import filter_dto
 from Src.Dtos.filter_item_dto import filter_item_dto
 from Src.Dtos.filter_type_enum import filter_type_enum
 from Src.Dtos.log_format_enum import log_format_enum
 from Src.Dtos.log_query_dto import log_query_dto
 from Src.Dtos.report_type_enum import report_type_enum
+from Src.Logics.balance_service import balance_service
 from Src.Logics.convertor import convertor
 from Src.Logics.log_formatter_factory import log_formatter_factory
 from Src.Logics.log_service import log_service
@@ -25,6 +28,7 @@ from Src.Logics.osv_service import osv_service
 from Src.Logics.prototype import prototype
 from Src.Logics.report_factory import report_factory
 from Src.Logics.settings_manager import settings_manager
+from Src.Logics.settings_service import settings_service
 from Src.Logics.storage_manager import storage_manager
 
 # Подключение Connexion и Swagger UI
@@ -240,6 +244,8 @@ def post_entity(entity_type: str):
         storage.add(category, model_instance)
         serialized = conv.factory.domain_convertor.convert(model_instance)
         return jsonify(serialized), 201
+    except lock_exception as ex:
+        return jsonify({"error": str(ex)}), 409
     except Exception as ex:
         return jsonify({"error": f"Ошибка добавления сущности: {ex}"}), 400
 
@@ -257,6 +263,10 @@ def put_entity(entity_type: str, entity_id: str):
     if not existing:
         return jsonify({"error": f"Сущность типа '{entity_type}' с идентификатором '{entity_id}' не найдена"}), 404
 
+    allowed, reason = storage.can_update(category, entity_id)
+    if not allowed:
+        return jsonify({"error": reason}), 409
+
     data = request.get_json(silent=True)
     if not data or not isinstance(data, dict):
         return jsonify({"error": "Требуется JSON-объект в теле запроса"}), 400
@@ -272,6 +282,8 @@ def put_entity(entity_type: str, entity_id: str):
         storage.update(category, entity_id, updated_instance)
         serialized = conv.factory.domain_convertor.convert(updated_instance)
         return jsonify(serialized), 200
+    except lock_exception as ex:
+        return jsonify({"error": str(ex)}), 409
     except operation_exception as ex:
         if "Запрещено изменять код" in str(ex):
             return jsonify({"error": str(ex)}), 409
@@ -299,6 +311,56 @@ def delete_entity(entity_type: str, entity_id: str):
 
     storage.delete(category, entity_id)
     return jsonify({"success": True, "message": f"Сущность '{entity_id}' успешно удалена"}), 200
+
+
+# -----------------------------------------------------------------------------
+# Эндпоинты настроек приложения и остатков номенклатуры
+# -----------------------------------------------------------------------------
+
+
+@app.route("/api/settings", methods=["GET"])
+def get_settings():
+    """
+    Получить текущие настройки приложения
+    """
+    dto = settings_service(settings, storage).get_settings()
+    return jsonify(conv.factory.domain_convertor.convert(dto)), 200
+
+
+@app.route("/api/settings/block-date", methods=["POST"])
+def set_block_date():
+    """
+    Установить дату блокировки и пересчитать остатки на новую дату
+    """
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Требуется JSON-объект в теле запроса"}), 400
+    if "block_date" not in data:
+        return jsonify({"error": "Не указано поле 'block_date'"}), 400
+
+    try:
+        dto = settings_service(settings, storage).change_block_date(data.get("block_date"))
+        return jsonify(conv.factory.domain_convertor.convert(dto)), 200
+    except lock_exception as ex:
+        return jsonify({"error": str(ex)}), 409
+    except argument_exception as ex:
+        return jsonify({"error": str(ex)}), 400
+    except Exception as ex:
+        return jsonify({"error": f"Ошибка изменения даты блокировки: {ex}"}), 400
+
+
+@app.route("/api/balances", methods=["GET"])
+def get_balances():
+    """
+    Получить остатки номенклатуры на выбранную дату
+    """
+    as_of = request.args.get("as_of", "").strip()
+    try:
+        items = balance_service(storage, settings).calculate(as_of if as_of else None)
+    except Exception as ex:
+        return jsonify({"error": f"Некорректные параметры расчёта остатков: {ex}"}), 400
+
+    return jsonify([balance_dto().from_domain_model(item).to_dict() for item in items]), 200
 
 
 # -----------------------------------------------------------------------------

@@ -1,5 +1,8 @@
+import datetime
+from typing import Optional
+
 from Src.Core.abstract_reference import abstract_reference
-from Src.Core.validator import validator
+from Src.Core.validator import argument_exception, validator
 from Src.Dtos.report_type_enum import report_type_enum
 from Src.Models.organization_model import organization_model
 
@@ -16,6 +19,45 @@ class settings_model(abstract_reference):
         self.__account_name: str = ""
         self.__is_first_start: bool = True
         self.__response_format: report_type_enum = report_type_enum.TXT
+        self.__block_date: Optional[datetime.date] = None
+
+    @property
+    def block_date(self) -> Optional[datetime.date]:
+        """
+        Дата блокировки: движения до этой даты считаются закрытым периодом
+        """
+        return self.__block_date
+
+    @block_date.setter
+    def block_date(self, value) -> None:
+        """
+        Сеттер даты блокировки: пустое значение снимает блокировку
+        """
+        if value is None:
+            self.__block_date = None
+            return
+
+        if isinstance(value, str):
+            clean_value = value.strip()
+            if not clean_value:
+                self.__block_date = None
+                return
+            try:
+                self.__block_date = datetime.date.fromisoformat(clean_value)
+            except ValueError:
+                raise argument_exception("block_date", "Ожидается формат YYYY-MM-DD")
+            return
+
+        if isinstance(value, datetime.datetime):
+            self.__block_date = value.date()
+            return
+
+        if isinstance(value, datetime.date):
+            self.__block_date = value
+            return
+
+        validator.validate_type(value, datetime.date, field_name="block_date")
+        self.__block_date = value
 
     @property
     def first_start(self) -> bool:

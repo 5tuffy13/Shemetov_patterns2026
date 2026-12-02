@@ -21,6 +21,9 @@ class event_type_enum(Enum):
     OSV_BUILT = "osv_built"
     OSV_ERROR = "osv_error"
 
+    BALANCE_CALCULATED = "balance_calculated"
+    BALANCE_ERROR = "balance_error"
+
     HTTP_REQUEST_STARTED = "http_request_started"
     HTTP_REQUEST_COMPLETED = "http_request_completed"
 
