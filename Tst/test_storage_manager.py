@@ -13,6 +13,8 @@ if str(repo_root) not in sys.path:
     sys.path.insert(0, str(repo_root))
 
 from Src.Logics.storage_manager import storage_manager
+from Src.Logics.observer import observer
+from Src.Logics.receipt_composition_observer import receipt_composition_observer
 from Src.Core.validator import argument_exception, operation_exception
 from Src.Models.storage_model import storage_model
 from Src.Models.range_model import range_model
@@ -432,3 +434,98 @@ def test_not_contains_data_storage_manager_build():
     assert len(manager.data[storage_manager.nomenclature_key()]) == 0
     assert len(manager.data[storage_manager.range_key()]) == 0
     assert len(manager.data[storage_manager.group_key()]) == 0
+
+
+# =============================================================================
+# Тесты двухгейтового удаления номенклатуры через наблюдателя очистки состава
+# =============================================================================
+
+
+def test_success_storage_delete_nomenclature_cleans_receipt_composition():
+    """
+    <summary>
+    Проверка удаления номенклатуры, входящей только в рецепт, с очисткой состава наблюдателем.
+    Ожидается: сущность удалена, а связанная строка рецепта автоматически убрана.
+    </summary>
+    """
+    # Подготовка
+    manager = storage_manager()
+    manager.clear()
+    manager.first_start()
+    cleaner = receipt_composition_observer(manager)
+    pizza = manager.get_receipt("Пицца Пепперони")
+    mozzarella = manager.get_nomenclature("Сыр Моцарелла")
+    assert pizza is not None
+    assert mozzarella is not None
+    rows_before = len(pizza.rows)
+
+    try:
+        # Действие
+        result = manager.delete(manager.nomenclature_key(), mozzarella.id)
+        rows_after = len(pizza.rows)
+        removed_entity = manager.get_nomenclature("Сыр Моцарелла")
+    finally:
+        observer().delete(cleaner)
+
+    # Проверка
+    assert result is True
+    assert rows_after == rows_before - 1
+    assert removed_entity is None
+
+
+def test_fail_storage_delete_nomenclature_transaction_keeps_composition():
+    """
+    <summary>
+    Проверка отказа удаления номенклатуры со складской транзакцией без изменения состава рецепта.
+    Ожидается: operation_exception с упоминанием транзакции, строка рецепта сохраняется.
+    </summary>
+    """
+    # Подготовка
+    manager = storage_manager()
+    manager.clear()
+    manager.first_start()
+    cleaner = receipt_composition_observer(manager)
+    dough = manager.get_receipt("Тесто для пиццы")
+    flour = manager.get_nomenclature("Мука пшеничная")
+    assert dough is not None
+    assert flour is not None
+    rows_before = len(dough.rows)
+
+    try:
+        # Действие и проверка
+        with pytest.raises(operation_exception) as exc_info:
+            manager.delete(manager.nomenclature_key(), flour.id)
+    finally:
+        observer().delete(cleaner)
+
+    assert "складской транзакции" in str(exc_info.value)
+    assert len(dough.rows) == rows_before
+    assert any(row.nomenclature == flour for row in dough.rows)
+    assert manager.get_nomenclature("Мука пшеничная") is not None
+
+
+def test_success_storage_delete_nomenclature_without_references():
+    """
+    <summary>
+    Проверка удаления номенклатуры без входящих ссылок.
+    Ожидается: сущность успешно снята с учета хранилища.
+    </summary>
+    """
+    # Подготовка
+    manager = storage_manager()
+    manager.clear()
+    manager.first_start()
+    cleaner = receipt_composition_observer(manager)
+    waffle = manager.get_nomenclature("Вафли хрустящие")
+    assert waffle is not None
+
+    try:
+        # Действие
+        result = manager.delete(manager.nomenclature_key(), waffle.id)
+        removed_entity = manager.get_nomenclature("Вафли хрустящие")
+    finally:
+        observer().delete(cleaner)
+
+    # Проверка
+    assert result is True
+    assert removed_entity is None

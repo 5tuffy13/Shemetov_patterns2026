@@ -19,6 +19,7 @@ from Src.Dtos.report_type_enum import report_type_enum
 from Src.Logics.log_service import log_service
 from Src.Logics.observer import observer
 from Src.Logics.osv_service import osv_service
+from Src.Logics.receipt_composition_observer import receipt_composition_observer
 from Src.Logics.settings_manager import settings_manager
 from Src.Logics.storage_manager import storage_manager
 from Src.Models.settings_model import settings_model
@@ -105,6 +106,35 @@ class test_log_service:
         assert event_type_enum.TRANSACTION_CREATED in event_types
         assert event_type_enum.DELETE_ENTITY in event_types
         assert event_type_enum.STORAGE_ERROR in event_types
+        assert event_type_enum.RECEIPT_COMPOSITION_CLEANED not in event_types
+
+    def test_success_log_service_captures_receipt_cleanup_event(self):
+        """
+        <summary>
+        Проверка фиксации события очистки состава рецепта при удалении номенклатуры
+        </summary>
+        """
+        # Подготовка
+        self.storage.first_start()
+        self.log_svc.clear()
+        cleaner = receipt_composition_observer(self.storage)
+        mozzarella = self.storage.get_nomenclature("Сыр Моцарелла")
+        assert mozzarella is not None
+
+        try:
+            # Действие
+            self.storage.delete(self.storage.nomenclature_key(), mozzarella.id)
+
+            # Проверка
+            entries = self.log_svc.get_all()
+        finally:
+            observer().delete(cleaner)
+
+        cleaned = [e for e in entries if e.event_type == event_type_enum.RECEIPT_COMPOSITION_CLEANED]
+        assert len(cleaned) == 1
+        assert cleaned[0].subsystem == "receipt_manager"
+        assert cleaned[0].level == log_level_enum.INFO
+        assert "Пицца Пепперони" in cleaned[0].message
 
     def test_success_log_service_captures_osv_events(self):
         """

@@ -139,13 +139,15 @@ class test_api_crud:
         error_msg = response.get_json().get("error", "")
         assert "используется в номенклатуре" in error_msg
 
-    def test_fail_delete_nomenclature_in_recipe(self):
+    def test_fail_delete_nomenclature_used_in_transaction(self):
         """
-        Запрет удаления номенклатуры, которая входит в состав рецепта
+        Запрет удаления номенклатуры, которая используется в складской транзакции
         """
         # Arrange: пытаемся удалить "Мука пшеничная"
         flour = self.storage.get_nomenclature("Мука пшеничная")
+        dough = self.storage.get_receipt("Тесто для пиццы")
         assert flour is not None
+        assert dough is not None
 
         # Act
         response = self.client.delete(f"/api/entities/nomenclature_model/{flour.id}")
@@ -153,7 +155,30 @@ class test_api_crud:
         # Assert
         assert response.status_code == 409
         error_msg = response.get_json().get("error", "")
-        assert "используется в рецепте" in error_msg
+        assert "складской транзакции" in error_msg
+        assert any(row.nomenclature == flour for row in dough.rows)
+
+    def test_success_delete_nomenclature_cleans_recipe_composition(self):
+        """
+        Проверка удаления номенклатуры только из состава рецепта с очисткой его строк
+        """
+        # Arrange: "Сыр Моцарелла" входит только в "Пицца Пепперони"
+        mozzarella = self.storage.get_nomenclature("Сыр Моцарелла")
+        pizza = self.storage.get_receipt("Пицца Пепперони")
+        assert mozzarella is not None
+        assert pizza is not None
+        assert len(pizza.rows) == 4
+
+        # Act
+        response = self.client.delete(f"/api/entities/nomenclature_model/{mozzarella.id}")
+
+        # Assert
+        assert response.status_code == 200
+        res_get = self.client.get(f"/api/entities/receipt/{pizza.id}")
+        assert res_get.status_code == 200
+        data = res_get.get_json()
+        assert len(data["rows"]) == 3
+        assert all(row["name"] != "Сыр Моцарелла" for row in data["rows"])
 
     def test_fail_delete_recipe_in_subrecipe(self):
         """

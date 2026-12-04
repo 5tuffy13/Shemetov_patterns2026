@@ -25,6 +25,8 @@ class log_service(abstract_observer):
         event_type_enum.ADD_ENTITY: ("storage_manager", log_level_enum.INFO),
         event_type_enum.UPDATE_ENTITY: ("storage_manager", log_level_enum.INFO),
         event_type_enum.DELETE_ENTITY: ("storage_manager", log_level_enum.INFO),
+        event_type_enum.ENTITY_DELETION_REQUESTED: ("storage_manager", log_level_enum.DEBUG),
+        event_type_enum.RECEIPT_COMPOSITION_CLEANED: ("receipt_manager", log_level_enum.INFO),
         event_type_enum.STORAGE_ERROR: ("storage_manager", log_level_enum.ERROR),
         event_type_enum.TRANSACTION_CREATED: ("warehouse", log_level_enum.INFO),
         event_type_enum.OSV_BUILT: ("warehouse", log_level_enum.INFO),
