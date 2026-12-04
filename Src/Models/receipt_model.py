@@ -2,6 +2,7 @@ from typing import List, Optional, Set
 from Src.Core.abstract_reference import abstract_reference
 from Src.Core.exception import argument_exception, operation_exception
 from Src.Core.validator import validator
+from Src.Models.nomenclature_model import nomenclature_model
 from Src.Models.receipt_row_model import receipt_row_model
 
 
@@ -94,6 +95,18 @@ class receipt_model(abstract_reference):
                     raise argument_exception("row", f"Технологическая карта '{row.receipt.name}' уже присутствует в рецепте!")
 
         self.__rows.append(row)
+
+    def remove_rows_by_nomenclature(self, nomenclature: nomenclature_model) -> int:
+        """
+        Удалить из состава все строки, содержащие указанную номенклатуру
+        по совпадению идентификаторов, и вернуть количество удаленных строк
+        """
+        validator.validate_type(nomenclature, nomenclature_model, field_name="nomenclature")
+
+        remaining = [row for row in self.__rows if row.nomenclature != nomenclature]
+        removed = len(self.__rows) - len(remaining)
+        self.__rows = remaining
+        return removed
 
     def _calculate_total_weight(self, is_gross: bool, visited: Optional[Set[str]] = None) -> float:
         """

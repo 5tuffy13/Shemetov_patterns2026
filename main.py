@@ -26,6 +26,7 @@ from Src.Logics.log_service import log_service
 from Src.Logics.observer import observer
 from Src.Logics.osv_service import osv_service
 from Src.Logics.prototype import prototype
+from Src.Logics.receipt_composition_observer import receipt_composition_observer
 from Src.Logics.report_factory import report_factory
 from Src.Logics.settings_manager import settings_manager
 from Src.Logics.settings_service import settings_service
@@ -52,6 +53,7 @@ except Exception:
 
 storage = storage_manager()
 storage.first_start()
+composition_observer = receipt_composition_observer(storage)
 factory = report_factory(settings)
 conv = convertor()
 
@@ -305,11 +307,11 @@ def delete_entity(entity_type: str, entity_id: str):
     if not existing:
         return jsonify({"error": f"Сущность типа '{entity_type}' с идентификатором '{entity_id}' не найдена"}), 404
 
-    allowed, reason = storage.can_delete(category, entity_id)
-    if not allowed:
-        return jsonify({"error": f"Запрещено удалять сущность: {reason}"}), 409
+    try:
+        storage.delete(category, entity_id)
+    except operation_exception as ex:
+        return jsonify({"error": str(ex)}), 409
 
-    storage.delete(category, entity_id)
     return jsonify({"success": True, "message": f"Сущность '{entity_id}' успешно удалена"}), 200
 
 

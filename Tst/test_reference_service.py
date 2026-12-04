@@ -100,3 +100,63 @@ class test_reference_service:
         # Assert
         assert can_delete is False
         assert "используется как полуфабрикат" in reason
+
+    def test_success_can_delete_ignoring_composition(self):
+        """
+        <summary>
+        Проверка разрешения удаления номенклатуры при игнорировании вида связи «состав рецепта»
+        </summary>
+        """
+        # Arrange
+        mozzarella = self.storage.get_nomenclature("Сыр Моцарелла")
+        assert mozzarella is not None
+
+        # Act
+        can_delete, reason = self.service.can_delete(
+            mozzarella.id,
+            ignored_kinds={reference_service.COMPOSITION_KIND},
+        )
+
+        # Assert
+        assert can_delete is True
+        assert reason == ""
+
+    def test_fail_can_delete_ignoring_composition_transaction(self):
+        """
+        <summary>
+        Проверка сохранения запрета удаления при игнорировании состава, если есть складская транзакция
+        </summary>
+        """
+        # Arrange
+        flour = self.storage.get_nomenclature("Мука пшеничная")
+        assert flour is not None
+
+        # Act
+        can_delete, reason = self.service.can_delete(
+            flour.id,
+            ignored_kinds={reference_service.COMPOSITION_KIND},
+        )
+
+        # Assert
+        assert can_delete is False
+        assert "складской транзакции" in reason
+        assert "используется в рецепте" not in reason
+
+    def test_success_dependency_index_composition_kind(self):
+        """
+        <summary>
+        Проверка регистрации связи номенклатуры с рецептом под видом COMPOSITION_KIND
+        </summary>
+        """
+        # Arrange
+        flour = self.storage.get_nomenclature("Мука пшеничная")
+        assert flour is not None
+
+        # Act
+        kinds = self.service.dependency_index.get(flour.id, {})
+
+        # Assert
+        assert reference_service.COMPOSITION_KIND in kinds
+        descriptions = kinds[reference_service.COMPOSITION_KIND]
+        assert any("используется в рецепте" in description for description in descriptions)
+        assert reference_service.TRANSACTION_KIND in kinds

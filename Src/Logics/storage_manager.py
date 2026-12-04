@@ -905,9 +905,36 @@ class storage_manager(abstract_manager):
 
         return True, ""
 
+    def _notify_entity_deletion_requested(self, category_key: str, entity: abstract_reference) -> None:
+        """
+        Оповестить наблюдателей о запросе удаления сущности до изменения реестров
+        """
+        observer().notify(
+            event_type_enum.ENTITY_DELETION_REQUESTED,
+            {
+                "subsystem": "storage_manager",
+                "level": log_level_enum.DEBUG,
+                "category_key": category_key,
+                "entity_id": entity.id,
+                "entity_name": entity.name,
+            },
+        )
+
+    def _unregister_item(self, category_key: str, entity: abstract_reference) -> None:
+        """
+        Снять сущность с учета в основном реестре и вторичном индексе по наименованию
+        """
+        self._data[category_key].pop(entity.id, None)
+        self._name_index[category_key].pop(entity.name, None)
+
     def delete(self, category_key: str, identifier: str) -> bool:
         """
-        Удаление сущности из хранилища с гарантией ссылочной целостности
+        Удаление сущности с проверкой правил блокировок и двухгейтовой очисткой состава.
+        Сначала проверяются правила допустимости удаления для категории (блокировка даты
+        и ссылочные ограничения балансов), затем срабатывает мягкий гейт ссылочной
+        целостности с игнорированием состава рецептов, наблюдателям отправляется запрос
+        удаления для очистки состава, после чего выполняется строгий гейт по обновлённому
+        индексу зависимостей, снятие сущности с учёта и пересчёт кэша остатков.
         """
         resolved = self.resolve_category(category_key)
         if not resolved:
@@ -918,14 +945,6 @@ class storage_manager(abstract_manager):
             )
             raise operation_exception(msg)
 
-        allowed, reason = self.can_delete(resolved, identifier)
-        if not allowed:
-            observer().notify(
-                event_type_enum.STORAGE_ERROR,
-                {"subsystem": "storage_manager", "level": log_level_enum.ERROR, "message": reason},
-            )
-            raise operation_exception(reason)
-
         entity = self.get_by_id(resolved, identifier) or self.get_by_name(resolved, identifier)
         if not entity:
             msg = f"Элемент '{identifier}' не найден в категории '{resolved}'!"
@@ -935,9 +954,34 @@ class storage_manager(abstract_manager):
             )
             raise operation_exception(msg)
 
-        del self._data[resolved][entity.id]
-        if entity.name in self._name_index[resolved]:
-            del self._name_index[resolved][entity.name]
+        self._check_delete_rules(resolved, entity)
+
+        from Src.Logics.reference_service import reference_service
+
+        soft_allowed, soft_reason = reference_service(self).can_delete(
+            entity.id,
+            ignored_kinds={reference_service.COMPOSITION_KIND},
+        )
+        if not soft_allowed:
+            observer().notify(
+                event_type_enum.STORAGE_ERROR,
+                {"subsystem": "storage_manager", "level": log_level_enum.ERROR, "message": soft_reason},
+            )
+            raise operation_exception(soft_reason)
+
+        self._notify_entity_deletion_requested(resolved, entity)
+
+        service = reference_service(self)
+        service.rebuild(self)
+        strict_allowed, strict_reason = service.can_delete(entity.id)
+        if not strict_allowed:
+            observer().notify(
+                event_type_enum.STORAGE_ERROR,
+                {"subsystem": "storage_manager", "level": log_level_enum.ERROR, "message": strict_reason},
+            )
+            raise operation_exception(strict_reason)
+
+        self._unregister_item(resolved, entity)
 
         observer().notify(
             event_type_enum.DELETE_ENTITY,
@@ -1011,9 +1055,7 @@ class storage_manager(abstract_manager):
                 )
                 raise operation_exception(msg)
 
-        del self._data[resolved][entity.id]
-        if entity.name in self._name_index[resolved]:
-            del self._name_index[resolved][entity.name]
+        self._unregister_item(resolved, entity)
 
         expected_type = self.get_model_type(resolved)
         self._register_item(resolved, new_item, expected_type)

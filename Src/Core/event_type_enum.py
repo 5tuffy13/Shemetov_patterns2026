@@ -15,7 +15,10 @@ class event_type_enum(Enum):
     ADD_ENTITY = "add_entity"
     UPDATE_ENTITY = "update_entity"
     DELETE_ENTITY = "delete_entity"
+    ENTITY_DELETION_REQUESTED = "entity_deletion_requested"
     STORAGE_ERROR = "storage_error"
+
+    RECEIPT_COMPOSITION_CLEANED = "receipt_composition_cleaned"
 
     TRANSACTION_CREATED = "transaction_created"
     OSV_BUILT = "osv_built"

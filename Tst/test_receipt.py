@@ -291,3 +291,56 @@ class TestReceipt:
             manager.add_receipt(duplicate)
 
         assert "уже зарегистрирован" in str(exc_info.value)
+
+    def test_success_receipt_remove_rows_by_nomenclature(self):
+        """
+        <summary>
+        Проверка удаления строк рецепта по номенклатуре и возврата их количества
+        </summary>
+        """
+        # Подготовка
+        receipt = receipt_model("Пицца")
+        receipt.add_row(receipt_row_model(self.flour, gross=180.0, net=180.0))
+        receipt.add_row(receipt_row_model(self.water, gross=110.0, net=110.0))
+        receipt.add_row(receipt_row_model(self.cheese, gross=120.0, net=120.0))
+
+        # Действие
+        removed = receipt.remove_rows_by_nomenclature(self.cheese)
+
+        # Проверка
+        assert removed == 1
+        assert len(receipt.rows) == 2
+        assert all(row.nomenclature != self.cheese for row in receipt.rows)
+        assert receipt.gross == 290.0
+
+    def test_success_receipt_remove_rows_by_nomenclature_absent(self):
+        """
+        <summary>
+        Проверка возврата нуля при отсутствии номенклатуры в составе рецепта
+        </summary>
+        """
+        # Подготовка
+        receipt = receipt_model("Пицца")
+        receipt.add_row(receipt_row_model(self.flour, gross=180.0, net=180.0))
+        receipt.add_row(receipt_row_model(self.water, gross=110.0, net=110.0))
+
+        # Действие
+        removed = receipt.remove_rows_by_nomenclature(self.cheese)
+
+        # Проверка
+        assert removed == 0
+        assert len(receipt.rows) == 2
+
+    def test_fail_receipt_remove_rows_invalid_type(self):
+        """
+        <summary>
+        Проверка выброса исключения при передаче в очистку состава невалидного типа
+        </summary>
+        """
+        # Подготовка
+        receipt = receipt_model("Пицца")
+        receipt.add_row(receipt_row_model(self.flour, gross=180.0, net=180.0))
+
+        # Действие и проверка
+        with pytest.raises(argument_exception):
+            receipt.remove_rows_by_nomenclature("не номенклатура")
